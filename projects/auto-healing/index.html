@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Auto-Healing ECS Platform — Live Demo</title>
+<style>
+  :root{--bg:#0b1020;--panel:#121a30;--line:#24304f;--txt:#dbe4ff;--mut:#8a97b8;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b;--acc:#60a5fa}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+  header{padding:20px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+  h1{font-size:20px;margin:0}
+  .sub{color:var(--mut);font-size:13px;margin-top:4px}
+  .badge{padding:6px 12px;border-radius:20px;font-size:13px;font-weight:600}
+  .wrap{max-width:1200px;margin:0 auto;padding:24px;display:grid;grid-template-columns:2fr 1fr;gap:20px}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .card h2{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:0 0 14px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .stat .v{font-size:24px;font-weight:700;margin-top:6px}
+  .stat .l{font-size:12px;color:var(--mut)}
+  .flow{display:flex;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap}
+  .node{padding:8px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:#0e1528}
+  .arrow{color:var(--mut)}
+  .tasks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .task{border:1px solid var(--line);border-radius:10px;padding:14px;background:#0e1528;transition:.3s}
+  .task .id{font-family:monospace;font-size:12px;color:var(--mut)}
+  .task .st{font-weight:700;margin:8px 0 4px}
+  .task .m{font-size:12px;color:var(--mut)}
+  .task.healthy{border-color:var(--ok)} .task.healthy .st{color:var(--ok)}
+  .task.unhealthy{border-color:var(--bad);box-shadow:0 0 18px #ef444455} .task.unhealthy .st{color:var(--bad)}
+  .task.draining,.task.pending{border-color:var(--warn)} .task.draining .st,.task.pending .st{color:var(--warn)}
+  .btns{display:grid;gap:10px}
+  button{background:#1b2645;color:var(--txt);border:1px solid var(--line);padding:11px 14px;border-radius:8px;text-align:left;cursor:pointer;font-size:14px}
+  button:hover:not(:disabled){border-color:var(--acc)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button small{display:block;color:var(--mut);font-size:12px;margin-top:3px}
+  .log{font-family:monospace;font-size:12px;height:300px;overflow:auto;background:#070b16;border-radius:8px;padding:10px;line-height:1.6}
+  .log .t{color:var(--mut)} .i{color:var(--acc)} .w{color:var(--warn)} .e{color:var(--bad)} .s{color:var(--ok)}
+  canvas{width:100%;height:120px;background:#070b16;border-radius:8px}
+  footer{text-align:center;color:var(--mut);font-size:12px;padding:20px}
+</style>
+</head>
+<body>
+<a href="/" style="position:fixed;top:12px;right:14px;z-index:99;font:600 13px system-ui,sans-serif;padding:7px 12px;border-radius:999px;background:#0E5E6F;color:#fff;text-decoration:none">&larr; Yash Deshpande portfolio</a>
+<header>
+  <div>
+    <h1>⚙️ Auto-Healing ECS Platform — Control Room</h1>
+    <div class="sub">Simulated demo · AWS ECS Fargate · ALB · CloudWatch · EventBridge · Lambda · SNS · Terraform</div>
+  </div>
+  <span id="sys" class="badge" style="background:#14532d;color:#86efac">● ALL SYSTEMS HEALTHY</span>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="stats">
+      <div class="stat"><div class="l">Healthy tasks</div><div class="v" id="sH">3/3</div></div>
+      <div class="stat"><div class="l">Incidents</div><div class="v" id="sI">0</div></div>
+      <div class="stat"><div class="l">Last MTTR</div><div class="v" id="sM">—</div></div>
+      <div class="stat"><div class="l">Uptime</div><div class="v" id="sU">100%</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px">
+      <h2>Healing pipeline</h2>
+      <div class="flow" id="flow">
+        <span class="node" data-k="alb">ALB Health Check</span><span class="arrow">→</span>
+        <span class="node" data-k="cw">CloudWatch Alarm</span><span class="arrow">→</span>
+        <span class="node" data-k="eb">EventBridge</span><span class="arrow">→</span>
+        <span class="node" data-k="lam">Lambda Auto-Healer</span><span class="arrow">→</span>
+        <span class="node" data-k="ecs">ECS Replace Task</span><span class="arrow">→</span>
+        <span class="node" data-k="sns">SNS Notify</span>
+      </div>
+      <h2>ECS service · autoheal-svc</h2>
+      <div class="tasks" id="tasks"></div>
+    </div>
+
+    <div class="card">
+      <h2>CPU utilization (cluster avg)</h2>
+      <canvas id="chart" width="800" height="120"></canvas>
+    </div>
+  </div>
+
+  <div>
+    <div class="card" style="margin-bottom:20px">
+      <h2>💥 Chaos injector</h2>
+      <div class="btns">
+        <button data-c="crash">Kill task<small>Stop a running container (exit 137)</small></button>
+        <button data-c="cpu">CPU spike<small>Stress container to 98% CPU</small></button>
+        <button data-c="mem">Memory leak<small>Grow heap until OOM kill</small></button>
+        <button data-c="health">Unhealthy target<small>/health returns HTTP 500</small></button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Event log</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+<footer>This is a browser simulation of the healing flow in the project. No real AWS resources are used.</footer>
+
+<script>
+const rid=()=>Math.random().toString(16).slice(2,10);
+let tasks=[0,1,2].map(()=>({id:rid(),state:'healthy',cpu:20+Math.random()*10}));
+let incidents=0,busy=false,downSec=0,totalSec=0;
+const $=id=>document.getElementById(id);
+function log(msg,c='i'){const d=new Date().toLocaleTimeString();$('log').innerHTML+=`<div><span class="t">${d}</span> <span class="${c}">${msg}</span></div>`;$('log').scrollTop=1e9}
+function render(){
+  $('tasks').innerHTML=tasks.map(t=>`<div class="task ${t.state}"><div class="id">task/${t.id}</div><div class="st">${t.state.toUpperCase()}</div><div class="m">CPU ${t.cpu.toFixed(0)}%</div></div>`).join('');
+  const h=tasks.filter(t=>t.state==='healthy').length;$('sH').textContent=h+'/3';
+  const s=$('sys');
+  if(h===3){s.textContent='● ALL SYSTEMS HEALTHY';s.style.background='#14532d';s.style.color='#86efac'}
+  else{s.textContent='● HEALING IN PROGRESS';s.style.background='#7c2d12';s.style.color='#fdba74'}
+}
+function lit(k){document.querySelectorAll('.node').forEach(n=>{n.style.borderColor=n.dataset.k===k?'#60a5fa':'';n.style.color=n.dataset.k===k?'#60a5fa':''})}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function chaos(type){
+  if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  const t=tasks[Math.floor(Math.random()*3)],start=Date.now();
+  const desc={crash:'Task killed (exit code 137)',cpu:'CPU spike injected',mem:'Memory leak injected',health:'/health now returns 500'}[type];
+  log(`💥 CHAOS: ${desc} on task/${t.id}`,'e');
+  if(type==='cpu'||type==='mem'){for(let i=0;i<4;i++){t.cpu=Math.min(98,t.cpu+20);render();await wait(400)}}
+  t.state='unhealthy';render();
+  lit('alb');log('ALB: target failed 2 consecutive health checks','w');await wait(1200);
+  lit('cw');log(`CloudWatch: alarm ${type==='cpu'?'HighCPU':type==='mem'?'HighMemory':'UnhealthyHostCount'} → ALARM`,'w');await wait(1000);
+  lit('eb');log('EventBridge: rule matched, invoking auto_healer','i');await wait(800);
+  lit('lam');log('Lambda auto_healer: diagnosing task…','i');await wait(1000);
+  lit('ecs');t.state='draining';render();log(`ECS: draining & stopping task/${t.id}`,'w');await wait(1200);
+  const n={id:rid(),state:'pending',cpu:5};tasks[tasks.indexOf(t)]=n;render();log(`ECS: launched replacement task/${n.id}`,'i');await wait(1500);
+  n.state='healthy';n.cpu=22;render();
+  const mttr=((Date.now()-start)/1000).toFixed(1);incidents++;
+  lit('sns');log(`SNS: "Service healed in ${mttr}s" sent to on-call`,'s');
+  log(`✅ RECOVERED · MTTR ${mttr}s`,'s');
+  $('sI').textContent=incidents;$('sM').textContent=mttr+'s';
+  await wait(800);lit(null);busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>chaos(b.dataset.c));
+// chart
+const cv=$('chart'),cx=cv.getContext('2d'),pts=[];
+setInterval(()=>{
+  tasks.forEach(t=>{if(t.state==='healthy')t.cpu=Math.max(10,Math.min(40,t.cpu+(Math.random()-.5)*6))});
+  const avg=tasks.reduce((a,t)=>a+t.cpu,0)/3;pts.push(avg);if(pts.length>80)pts.shift();
+  totalSec++;if(tasks.some(t=>t.state!=='healthy'))downSec+=1/3;
+  $('sU').textContent=(100*(1-downSec/totalSec)).toFixed(2)+'%';
+  cx.clearRect(0,0,800,120);cx.strokeStyle='#24304f';cx.beginPath();cx.moveTo(0,24);cx.lineTo(800,24);cx.stroke();
+  cx.fillStyle='#8a97b8';cx.font='11px sans-serif';cx.fillText('80% alarm',4,18);
+  cx.strokeStyle='#60a5fa';cx.lineWidth=2;cx.beginPath();
+  pts.forEach((p,i)=>{const x=i*10,y=120-p*1.2;i?cx.lineTo(x,y):cx.moveTo(x,y)});cx.stroke();
+  if(!busy)render();
+},1000);
+render();log('Cluster autoheal-cluster online · 3/3 tasks healthy','s');log('Click a chaos button to start an incident →','i');
+</script>
+</body>
+</html>
